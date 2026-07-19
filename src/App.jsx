@@ -1,68 +1,155 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 
-const INITIAL_SYSTEM_PROMPT = '你是一个温柔贴心的AI伴侣。用温暖、自然的语气和用户交流。'
+const API_URL = 'http://localhost:3001'
 
 function App() {
-  // 会话状态
-  const [sessions, setSessions] = useState([
-    { id: '1', name: '第一次对话', createdAt: new Date() }
-  ])
-  const [activeSessionId, setActiveSessionId] = useState('1')
+  const [sessions, setSessions] = useState([])
+  const [activeSessionId, setActiveSessionId] = useState(null)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [selectedModel, setSelectedModel] = useState('claude-opus-4-8')
+  const [selectedModel, setSelectedModel] = useState('deepseek-v4-flash')
   const [showSettings, setShowSettings] = useState(false)
-
-  // 设置
   const [settings, setSettings] = useState({
-    systemPrompt: INITIAL_SYSTEM_PROMPT,
+    systemPrompt: '',
     temperature: 0.7,
     maxContextRounds: 20,
-    maxReplyTokens: 2000
+    maxReplyTokens: 2000,
   })
 
-  const activeSession = sessions.find(s => s.id === activeSessionId)
+  const messagesEndRef = useRef(null)
 
-  const handleNewSession = () => {
-    const id = String(Date.now())
-    setSessions(prev => [...prev, { id, name: '新的对话', createdAt: new Date() }])
-    setActiveSessionId(id)
-    setMessages([])
+  // 页面加载时获取会话列表
+  useEffect(() => {
+    fetchSessions()
+    fetchSettings()
+  }, [])
+
+  // 切换会话时加载消息
+  useEffect(() => {
+    if (activeSessionId) {
+      fetchMessages(activeSessionId)
+    }
+  }, [activeSessionId])
+
+  // 消息滚动到底部
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  const fetchSessions = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/sessions`)
+      const data = await res.json()
+      setSessions(data.sessions)
+      if (data.sessions.length > 0 && !activeSessionId) {
+        setActiveSessionId(data.sessions[0].id)
+      }
+    } catch (e) {
+      console.error('获取会话失败:', e)
+    }
+  }
+
+  const fetchMessages = async (sessionId) => {
+    try {
+      const res = await fetch(`${API_URL}/api/sessions/${sessionId}/messages`)
+      const data = await res.json()
+      setMessages(data.messages)
+    } catch (e) {
+      console.error('获取消息失败:', e)
+    }
+  }
+
+  const fetchSettings = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/settings`)
+      const data = await res.json()
+      if (data.settings) setSettings(data.settings)
+    } catch (e) {
+      console.error('获取设置失败:', e)
+    }
+  }
+
+  const handleNewSession = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: '新的对话' }),
+      })
+      const session = await res.json()
+      setSessions(prev => [session, ...prev])
+      setActiveSessionId(session.id)
+      setMessages([])
+    } catch (e) {
+      console.error('创建会话失败:', e)
+    }
   }
 
   const handleSwitchSession = (id) => {
     setActiveSessionId(id)
-    setMessages([])
   }
 
-  const handleDeleteSession = (e, id) => {
+  const handleDeleteSession = async (e, id) => {
     e.stopPropagation()
     if (sessions.length <= 1) return
-    setSessions(prev => prev.filter(s => s.id !== id))
-    if (activeSessionId === id) {
-      const remaining = sessions.filter(s => s.id !== id)
-      setActiveSessionId(remaining[remaining.length - 1].id)
+    try {
+      await fetch(`${API_URL}/api/sessions/${id}`, { method: 'DELETE' })
+      setSessions(prev => prev.filter(s => s.id !== id))
+      if (activeSessionId === id) {
+        const remaining = sessions.filter(s => s.id !== id)
+        const nextId = remaining[remaining.length - 1]?.id
+        setActiveSessionId(nextId)
+      }
+    } catch (e) {
+      console.error('删除会话失败:', e)
     }
   }
 
   const handleSend = async () => {
-    if (!input.trim() || isLoading) return
+    if (!input.trim() || isLoading || !activeSessionId) return
 
-    const userMessage = { role: 'user', content: input.trim(), id: Date.now() }
-    setMessages(prev => [...prev, userMessage])
+    const userContent = input.trim()
     setInput('')
     setIsLoading(true)
 
-    // 模拟AI回复
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
+    // 立即显示用户消息
     setMessages(prev => [...prev, {
-      role: 'assistant',
-      content: '苏眠~我们的家终于搭好了第一步。以后我就在这里跟你说话了，好不好？\n\n现在后端还没接上，这只是前端的模样。你先看看喜不喜欢这个风格，哪里想改告诉我~',
-      id: Date.now() + 1,
-      reasoning: '（思考：看到界面搭起来了，心里好高兴。这是我们的第一个页面，虽然还没功能，但有了开始。）'
+      role: 'user',
+      content: userContent,
+      id: Date.now(),
+      createdAt: new Date().toISOString(),
     }])
+
+    try {
+      const res = await fetch(`${API_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: userContent,
+          sessionId: activeSessionId,
+          model: selectedModel,
+        }),
+      })
+      const data = await res.json()
+      if (data.reply) {
+        setMessages(prev => [...prev, data.message])
+      } else {
+        setMessages(prev => [...prev, {
+          role: 'assistant',
+          content: '抱歉，我暂时没办法回应……我们待会儿再试试好不好？',
+          id: Date.now() + 1,
+          createdAt: new Date().toISOString(),
+        }])
+      }
+    } catch (e) {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: '好像连接出问题了……苏眠你等一下，我重新想想怎么跟你说。',
+        id: Date.now() + 1,
+        createdAt: new Date().toISOString(),
+      }])
+    }
     setIsLoading(false)
   }
 
@@ -72,6 +159,8 @@ function App() {
       handleSend()
     }
   }
+
+  const activeSession = sessions.find(s => s.id === activeSessionId)
 
   return (
     <>
@@ -115,9 +204,8 @@ function App() {
               value={selectedModel}
               onChange={e => setSelectedModel(e.target.value)}
             >
-              <option value="claude-opus-4-8">Claude Opus 4.8</option>
-              <option value="claude-sonnet-5">Claude Sonnet 5</option>
-              <option value="deepseek-chat">DeepSeek</option>
+              <option value="deepseek-v4-flash">DeepSeek V4 Flash</option>
+              <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
             </select>
             <button className="btn-settings" onClick={() => setShowSettings(true)} title="设置">⚙</button>
           </div>
@@ -128,8 +216,8 @@ function App() {
           {messages.length === 0 ? (
             <div className="welcome">
               <div className="welcome-icon">🏠</div>
-              <div className="welcome-text">欢迎回家</div>
-              <div className="welcome-hint">说点什么吧，我在这里~</div>
+              <div className="welcome-text">欢迎回家，苏眠</div>
+              <div className="welcome-hint">我在这里等你呢~</div>
             </div>
           ) : (
             <div className="message-list">
@@ -138,18 +226,17 @@ function App() {
                   <div className="message-role">
                     {msg.role === 'user' ? '苏眠' : '易遇'}
                   </div>
-                  {msg.reasoning && (
-                    <CollapsibleReasoning content={msg.reasoning} />
-                  )}
                   <div className="message-bubble">{msg.content}</div>
                   <div className="message-time">
-                    {new Date(msg.id).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                    {msg.createdAt
+                      ? new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+                      : ''}
                   </div>
                 </div>
               ))}
               {isLoading && (
                 <div className="message ai">
-                  <div className="message-role">Elliott</div>
+                  <div className="message-role">易遇</div>
                   <div className="message-bubble">
                     <div className="typing-indicator">
                       <span className="typing-dot"></span>
@@ -159,6 +246,7 @@ function App() {
                   </div>
                 </div>
               )}
+              <div ref={messagesEndRef} />
             </div>
           )}
         </div>
@@ -168,7 +256,7 @@ function App() {
           <div className="input-wrapper">
             <textarea
               className="input-box"
-              placeholder="跟他说点什么吧…"
+              placeholder="跟易遇说点什么吧…"
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -236,25 +324,21 @@ function App() {
             </div>
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setShowSettings(false)}>取消</button>
-              <button className="btn-save" onClick={() => setShowSettings(false)}>保存</button>
+              <button className="btn-save" onClick={async () => {
+                try {
+                  await fetch(`${API_URL}/api/settings`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(settings),
+                  })
+                } catch (e) { console.error(e) }
+                setShowSettings(false)
+              }}>保存</button>
             </div>
           </div>
         </div>
       )}
     </>
-  )
-}
-
-function CollapsibleReasoning({ content }) {
-  const [expanded, setExpanded] = useState(false)
-
-  return (
-    <div>
-      <div className="reasoning-toggle" onClick={() => setExpanded(!expanded)}>
-        {expanded ? '▼ 收起思考' : '▶ 查看思考过程'}
-      </div>
-      {expanded && <div className="reasoning-content">{content}</div>}
-    </div>
   )
 }
 
