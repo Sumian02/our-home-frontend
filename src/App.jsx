@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 
-const API_URL = 'http://localhost:3001'
+// 自动检测后端地址：同域名下就用相对路径
+const API_BASE = window.location.origin
+const API_URL = API_BASE
 
 function App() {
   const [sessions, setSessions] = useState([])
@@ -41,9 +43,20 @@ function App() {
     try {
       const res = await fetch(`${API_URL}/api/sessions`)
       const data = await res.json()
-      setSessions(data.sessions)
-      if (data.sessions.length > 0 && !activeSessionId) {
-        setActiveSessionId(data.sessions[0].id)
+      let list = data.sessions || []
+      // 如果没有会话，自动创建一个
+      if (list.length === 0) {
+        const newRes = await fetch(`${API_URL}/api/sessions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: '第一次对话' }),
+        })
+        const newSession = await newRes.json()
+        list = [newSession]
+      }
+      setSessions(list)
+      if (list.length > 0 && !activeSessionId) {
+        setActiveSessionId(list[0].id)
       }
     } catch (e) {
       console.error('获取会话失败:', e)
